@@ -4,3 +4,4 @@
 
 # テスト用PDFファイル
 *.pdf
+!/tests/fixtures/jpeg2000-image.pdf

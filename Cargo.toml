@@ -20,8 +20,7 @@ required-features = ["wasm"]
 anyhow = "1.0"
 image = "0.25"
 lopdf = "0.35"
-hayro = "0.4"
-hayro-syntax = "0.4"
+hayro = "0.5"
 
 # CLI only dependencies
 seahorse = { git = "https://github.com/ksk001100/seahorse", branch = "dev", optional = true }

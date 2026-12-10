@@ -1,5 +1,8 @@
 use anyhow::{Context, Result};
-use hayro::{InterpreterSettings, Pdf, RenderSettings};
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::{page::Page, Pdf};
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::RenderSettings;
 use lopdf::ObjectId;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -72,16 +75,7 @@ pub fn rasterize_pdf(
         ));
     }
 
-    // DPIからスケールを計算（72 DPI = 1.0スケール）
-    let scale = dpi as f32 / 72.0;
-
-    let render_settings = RenderSettings {
-        x_scale: scale,
-        y_scale: scale,
-        width: None,  // 自動計算
-        height: None, // 自動計算
-    };
-
+    let render_settings = render_settings_for_dpi(dpi);
     let interpreter_settings = InterpreterSettings::default();
 
     // 各ページを画像に変換し、PDFを更新
@@ -245,8 +239,18 @@ fn replace_page_content(
     Ok(())
 }
 
+fn render_settings_for_dpi(dpi: u32) -> RenderSettings {
+    let scale = dpi as f32 / 72.0;
+    RenderSettings {
+        x_scale: scale,
+        y_scale: scale,
+        bg_color: WHITE,
+        ..RenderSettings::default()
+    }
+}
+
 fn process_page(
-    page: &hayro_syntax::page::Page,
+    page: &Page<'_>,
     page_num: u32, // 1-based
     interpreter_settings: &InterpreterSettings,
     render_settings: &RenderSettings,
@@ -259,7 +263,7 @@ fn process_page(
     let height = pixmap.height() as u32;
 
     // RGBAデータを取得（premultiplied）
-    let rgba_data = pixmap.take_u8();
+    let rgba_data = pixmap.data_as_u8_slice();
 
     // RGBAからRGBに変換（alphaチャンネルを除去し、un-premultiply）
     let mut rgb_data = Vec::with_capacity((width * height * 3) as usize);
@@ -392,16 +396,7 @@ where
     // UIを更新するために少し待機
     TimeoutFuture::new(10).await;
 
-    // DPIからスケールを計算（72 DPI = 1.0スケール）
-    let scale = dpi as f32 / 72.0;
-
-    let render_settings = RenderSettings {
-        x_scale: scale,
-        y_scale: scale,
-        width: None,
-        height: None,
-    };
-
+    let render_settings = render_settings_for_dpi(dpi);
     let interpreter_settings = InterpreterSettings::default();
 
     // 各ページを順番に処理（非同期）
@@ -494,14 +489,7 @@ where
     // UI更新待機
     TimeoutFuture::new(10).await;
 
-    // DPI設定
-    let scale = dpi as f32 / 72.0;
-    let render_settings = RenderSettings {
-        x_scale: scale,
-        y_scale: scale,
-        width: None,
-        height: None,
-    };
+    let render_settings = render_settings_for_dpi(dpi);
     let interpreter_settings = InterpreterSettings::default();
 
     // 全ページを画像化
@@ -710,6 +698,33 @@ mod tests {
     fn rejects_out_of_range_dpi_before_loading_pdf() {
         assert!(rasterize_pdf(Vec::new(), MIN_DPI - 1, None).is_err());
         assert!(rasterize_pdf(Vec::new(), MAX_DPI + 1, None).is_err());
+    }
+
+    #[test]
+    fn rasterizes_embedded_jpeg2000_image() {
+        // Both pages share a JPEG 2000 image with a red left half and a blue right half.
+        let input = include_bytes!("../tests/fixtures/jpeg2000-image.pdf");
+        let output = rasterize_pdf(input.to_vec(), MIN_DPI, Some(vec![1])).unwrap();
+        let doc = lopdf::Document::load_mem(&output).unwrap();
+        let pages = doc.get_pages();
+
+        let images = doc.get_page_images(pages[&1]).unwrap();
+        assert_eq!(images.len(), 1);
+        let pixels =
+            image::load_from_memory_with_format(images[0].content, image::ImageFormat::Jpeg)
+                .unwrap()
+                .into_rgb8();
+        let [r, g, b] = pixels.get_pixel(16, 32).0;
+        assert!(r > 240 && g < 15 && b < 15, "red pixel: {r}, {g}, {b}");
+        let [r, g, b] = pixels.get_pixel(48, 32).0;
+        assert!(r < 15 && g < 15 && b > 240, "blue pixel: {r}, {g}, {b}");
+
+        let untouched_images = doc.get_page_images(pages[&2]).unwrap();
+        assert_eq!(untouched_images.len(), 1);
+        assert_eq!(
+            untouched_images[0].filters.as_deref().unwrap(),
+            ["JPXDecode"]
+        );
     }
 
     #[test]
